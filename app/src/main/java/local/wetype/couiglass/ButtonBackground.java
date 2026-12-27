@@ -9,6 +9,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
 import android.util.StateSet;
 import android.view.View;
+import android.widget.ImageView;
 
 import java.lang.ref.WeakReference;
 
@@ -24,6 +25,7 @@ final class ButtonBackground extends Drawable {
     private final float density;
     private final SelectionSpring choiceSelection;
     final boolean liftMotion;
+    boolean glass;
     private boolean choiceInitialized;
     private boolean choiceSelected;
     private int alpha = 255;
@@ -34,23 +36,34 @@ final class ButtonBackground extends Drawable {
         return background instanceof ButtonBackground button ? button : null;
     }
 
+    static boolean usesGlass(View view) {
+        ButtonBackground background = find(view.getBackground());
+        return background != null && background.glass;
+    }
+
     ButtonBackground(KeyboardStyle style, View view, Drawable original) {
         this(style, view, original, true);
     }
 
     ButtonBackground(KeyboardStyle style, View view, Drawable original, boolean liftMotion) {
+        this(style, view, original, liftMotion, false);
+    }
+
+    ButtonBackground(KeyboardStyle style, View view, Drawable original, boolean liftMotion, boolean glass) {
         this.style = style;
         this.original = original;
         this.liftMotion = liftMotion;
+        this.glass = glass;
         owner = new WeakReference<>(view);
         density = view.getResources().getDisplayMetrics().density;
         choiceSelection = KeyboardChooser.isCard(view) && style.inChooser(view)
                 ? new SelectionSpring(this::invalidateSelf) : null;
     }
 
-    void setDigitFill(int fill) {
-        if (digitFill == fill) return;
+    void setDigitFill(int fill, boolean glass) {
+        if (digitFill == fill && this.glass == glass) return;
         digitFill = fill;
+        this.glass = glass;
         invalidateSelf();
     }
 
@@ -66,7 +79,11 @@ final class ButtonBackground extends Drawable {
         int opacity = enabled ? alpha : alpha / 2;
         opacity = (opacity * Color.alpha(digitFill) + 127) / 255;
         boolean dark = CouiPalette.darkKey(style.dark(), digitFill);
-        if (choiceSelection == null) {
+        if (glass && view != null) {
+            boolean logoPressed = view instanceof ImageView image && image.getDrawable() instanceof ToolbarLogo
+                    && view.getParent() instanceof View parent && parent.isPressed();
+            style.drawGlassButton(canvas, view, face, density, opacity, pressed || selected || logoPressed, dark, motion);
+        } else if (choiceSelection == null) {
             style.material().draw(canvas, face.left, face.top, face.right, face.bottom, density,
                     opacity, pressed || selected, dark, motion);
         } else {
@@ -80,7 +97,7 @@ final class ButtonBackground extends Drawable {
             }
             float press = motion == null ? pressed ? 1f : 0f : motion.getStrength();
             int indicator = Math.round(opacity * Math.max(press, Math.min(1f, choiceSelection.getValue())));
-            // Base card face (same as the toolbar function cards); the selection tint overlays it.
+            // Overlay the selection tint on the chooser card.
             style.material().draw(canvas, face.left, face.top, face.right, face.bottom, density,
                     opacity, pressed, dark, motion);
             style.material().draw(canvas, face.left, face.top, face.right, face.bottom, density,

@@ -214,9 +214,9 @@ internal object KeyboardControls {
     }
 
     @JvmStatic
-    fun syncNumericTray(style: KeyboardStyle, root: View?) {
+    fun syncNumericTray(style: KeyboardStyle, root: View, hosts: NumericHosts, layoutChanged: Boolean) {
         val native = nativeNumeric ?: return
-        val strip = root?.let(::visibleNumericStrip)?.takeIf(style::draws)
+        val strip = hosts.visibleStrip(style, root, layoutChanged)?.takeIf(style::draws)
         val stock = strip?.findHostViewById<View>(SYMBOL_LIST) as? ViewGroup
         val frame = stock?.parent as? FrameLayout
         val current = numericTray
@@ -256,21 +256,38 @@ internal object KeyboardControls {
         tray?.remove()
     }
 
-    private fun visibleNumericStrip(view: View): ViewGroup? {
-        if (view.visibility != View.VISIBLE || view.alpha == 0f || view !is ViewGroup) return null
-        val layout = TrayLayout.entries.firstOrNull { it.keyboardClass == view.javaClass.name }
-        if (layout != null) {
-            if (layout.numberedKeys == null && !handwritingTrayEnabled) return null
-            return view.findHostViewById<ViewGroup>(layout.stripId)?.takeIf {
-                it.parent === view && it.visibility == View.VISIBLE && it.alpha != 0f
+    // Layout determines the candidate keyboards. Visibility can still change on every animation
+    // frame, even when the host keeps both pages attached with duplicate resource IDs.
+    class NumericHosts {
+        private val keyboards = ArrayList<ViewGroup>(3)
+
+        fun clear() = keyboards.clear()
+
+        fun visibleStrip(style: KeyboardStyle, root: View, layoutChanged: Boolean): ViewGroup? {
+            if (layoutChanged) {
+                clear()
+                collect(root)
             }
+            for (index in keyboards.indices) {
+                val keyboard = keyboards[index]
+                if (!style.visible(keyboard)) continue
+                val layout = TrayLayout.entries.first { it.keyboardClass == keyboard.javaClass.name }
+                val strip = keyboard.findHostViewById<ViewGroup>(layout.stripId) ?: continue
+                if (strip.parent === keyboard && strip.visibility == View.VISIBLE && strip.alpha != 0f) return strip
+            }
+            return null
         }
-        // Cached keyboard pages can contain the same resource IDs as the active one.
-        for (index in view.childCount - 1 downTo 0) {
-            val strip = visibleNumericStrip(view.getChildAt(index))
-            if (strip != null) return strip
+
+        private fun collect(view: View) {
+            if (view !is ViewGroup) return
+            val name = view.javaClass.name
+            val layout = TrayLayout.entries.firstOrNull { it.keyboardClass == name }
+            if (layout != null) {
+                if (layout.numberedKeys != null || handwritingTrayEnabled) keyboards.add(view)
+                return
+            }
+            for (index in view.childCount - 1 downTo 0) collect(view.getChildAt(index))
         }
-        return null
     }
 
     private inline fun updateNumericTray(stock: ViewGroup, update: () -> Unit) {
@@ -710,7 +727,7 @@ internal object KeyboardControls {
 
         fun adapter(list: ViewGroup): Any? = getAdapter.invoke(list)?.takeIf(adapterClass::isInstance)
 
-        fun data(adapter: Any): List<*> = (getData.invoke(adapter) as List<*>).toList()
+        fun data(adapter: Any): List<*> = getData.invoke(adapter) as List<*>
 
         data class Geometry(val fill: Int, val top: Int, val bottom: Int, val pageGap: Int)
 
@@ -935,7 +952,8 @@ internal object KeyboardControls {
                 return true
             }
             nextLabel.setTextColor(CouiChipTabDefaults.contentColor(dark).toArgb())
-            showPage(adapter, data, perPage, visiblePage)
+            // Only snapshot on rebind. The adapter may edit the same list in place between frames.
+            showPage(adapter, data.toList(), perPage, visiblePage)
             this.dark = dark
             return true
         }
@@ -992,8 +1010,11 @@ internal object KeyboardControls {
                 if (horizontal) nextLayout.marginStart = pageGap else nextLayout.topMargin = pageGap
                 next.layoutParams = nextLayout
             }
-            menu.setDigitFill(geometry.fill)
-            (next.background as? ButtonBackground)?.setDigitFill(geometry.fill)
+            // The same tray also serves stroke and handwriting layouts. Follow S4's key
+            // texture only once it is ready, without rebuilding the rows or losing the page.
+            val glass = layout == TrayLayout.NUMBER && style.hasPhotoBackdrop()
+            menu.setDigitFill(geometry.fill, glass)
+            (next.background as? ButtonBackground)?.setDigitFill(geometry.fill, glass)
         }
 
         private fun setStripBottomPadding(bottom: Int) {
@@ -1075,9 +1096,9 @@ internal object KeyboardControls {
             }
         }
 
-        fun setDigitFill(color: Int) {
+        fun setDigitFill(color: Int, glass: Boolean) {
             fill = color
-            surface.setDigitFill(color)
+            surface.setDigitFill(color, glass)
         }
 
         override fun dispatchDraw(canvas: Canvas) {

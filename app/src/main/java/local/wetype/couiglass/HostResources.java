@@ -24,10 +24,14 @@ final class HostResources {
             7f0900e7 candidate_container
             7f0900fe candidate_normal_container_rl
             7f090108 candidate_type_tab_container
+            7f090125 cl_content
             7f090133 clipboard_action_container
             7f090135 clipboard_action_delete_confirm
             7f090139 clipboard_container_icon
             7f09013b clipboard_content_tv
+            7f09013c clipboard_description_bg
+            7f09013e clipboard_empty_bg
+            7f090142 clipboard_enable_success_bg
             7f090144 clipboard_item_container
             7f090145 clipboard_item_container_fold_bottom_part1
             7f090146 clipboard_item_container_fold_bottom_part2
@@ -35,11 +39,20 @@ final class HostResources {
             7f090149 clipboard_more_btn
             7f09014a clipboard_scroll_view
             7f090151 close_candidate_iv
+            7f090160 container_bottom
+            7f090161 container_bottom_out
+            7f090163 container_sv
+            7f090167 content_container_fl
+            7f090174 correction_detail_sv
             7f090192 custom_phrase_content_tv
+            7f090195 custom_phrase_empty_bg
             7f09019e custom_phrase_item_line1
             7f0901a0 custom_phrase_scroll_view
+            7f0901a8 custom_tool_below_bg_fl
+            7f0901a9 custom_tool_content_container_fl
             7f0901aa custom_tool_line1
             7f0901ab custom_tool_line2
+            7f0901ac custom_tool_setting_base_grid_view_bg
             7f0901ad custom_tool_setting_base_grid_view_container
             7f0901ae custom_tool_setting_base_grid_view_inner_container
             7f0901af custom_tool_setting_base_grid_view_out_container
@@ -48,13 +61,17 @@ final class HostResources {
             7f0901b7 custom_toolbar_index_container_ll
             7f0901b8 custom_toolbar_item_container_for_recent_use_item
             7f0901b9 custom_toolbar_item_container_view
+            7f0901ba custom_toolbar_item_description_view
             7f0901c2 custom_toolbar_recyclerview
             7f09020a emoji_item_container_rl
+            7f09026c header_container_cl
             7f09027a hw_symbol_key_list
             7f090291 ime_click_emoji
             7f090292 ime_click_keyboard_choose
+            7f090298 ime_pc_view
             7f09029c ime_settings_item_list
             7f0902a5 input_center_view
+            7f0902d8 keyboard_choose_container
             7f090317 line1
             7f090318 line2
             7f090325 ll_stroke_item
@@ -63,6 +80,8 @@ final class HostResources {
             7f0903bf pack_up_iv
             7f0903c0 pack_up_ll
             7f0903d7 plus_left
+            7f0903d8 plus_mode_bg
+            7f090403 recommend_info_container_rv
             7f09043e right_container_ll
             7f09046b s10_custom_emoji
             7f09046c s10_item_custom_toolbar
@@ -99,9 +118,13 @@ final class HostResources {
             7f09048b s10_setting_container
             7f09048c s10_setting_custom_toolbar_item_icon
             7f09048d s10_setting_custom_toolbar_item_icon_bg
+            7f090492 s10_setting_item_text
             7f090494 s10_text_to_image
+            7f090495 s11_emoji_content_container
+            7f090496 s11_emoji_title_board
             7f090497 s11_emoji_type_container
             7f090498 s4_symbol_key_container
+            7f090499 s5_symbol_content_container
             7f09049a s5_symbol_type_container
             7f09049b s6_alternative_container
             7f09049c s6_alternative_pinyin_container
@@ -111,6 +134,7 @@ final class HostResources {
             7f0904e7 setting_back_fl
             7f0904e9 setting_base_grid_view_bg
             7f0904ea setting_base_grid_view_container
+            7f0904ed setting_container_rl
             7f0904f6 setting_index_container_ll
             7f0904fe setting_toolbar_recyclerview
             7f0904ff shape_iv
@@ -130,6 +154,7 @@ final class HostResources {
             7f090559 t15_custom_phrase_list
             7f09055e t9_symbol_key_list
             7f090562 tab_container
+            7f090595 title_container_ll
             7f0905f2 tv_stroke_1
             7f0905f3 tv_stroke_2
             7f0905f4 tv_stroke_3
@@ -138,6 +163,7 @@ final class HostResources {
             7f0905f7 tv_stroke_expand
             7f09061f upper_view
             7f090627 vertical_line_iv
+            7f090638 voice_input_view
             7f110021 alternative_words_stroke_filter_header
             """;
     private static volatile Bindings active = new Bindings(Map.of(), Map.of());

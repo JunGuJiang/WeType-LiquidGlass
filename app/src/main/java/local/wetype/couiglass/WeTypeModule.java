@@ -85,6 +85,9 @@ public final class WeTypeModule extends XposedModule {
                     HotUpdateBlocker.install(this, param.getClassLoader());
                 }
             });
+            if (PACKAGE.equals(process)) {
+                installFeature("Keyboard appearance settings", () -> AppearanceEntry.install(this, param.getClassLoader()));
+            }
         }
     }
 

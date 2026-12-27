@@ -1,8 +1,11 @@
 package local.wetype.couiglass;
 
 import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.view.View;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.Set;
@@ -16,20 +19,25 @@ final class AlphaKeyLabels {
     private static final int LOWERCASE = 1;
     private static final int SHIFT_ONCE = 2;
     private static final int HELD_SHIFT = 4;
+    private static final float LABEL_HALO_DP = 1.15f;
 
     private final WeTypeModule module;
     private final Method owner;
     private final Method keyData;
     private final Method keyId;
+    private final Method bounds;
+    private Method labelVisible;
     private final Set<Object> manuallyShifted = Collections.newSetFromMap(new WeakHashMap<>());
     private final ThreadLocal<Object> shiftSource = new ThreadLocal<>();
     private final ThreadLocal<Label> drawing = new ThreadLocal<>();
+    private boolean photoHaloFailed;
 
-    AlphaKeyLabels(WeTypeModule module, Method owner, Method keyData, Method keyId) {
+    AlphaKeyLabels(WeTypeModule module, Method owner, Method keyData, Method keyId, Method bounds) {
         this.module = module;
         this.owner = owner;
         this.keyData = keyData;
         this.keyId = keyId;
+        this.bounds = bounds;
     }
 
     void install(ClassLoader loader, Method keyLookup) throws ReflectiveOperationException {
@@ -46,14 +54,31 @@ final class AlphaKeyLabels {
                 "b", void.class, Canvas.class, button);
         Method normalDraw = DrawHooks.method(Class.forName(KEYS + "drawmethod.i", false, loader),
                 "b", void.class, Canvas.class, button);
+        LabelPaint floatPaint = labelPaint(floatDraw, button);
+        LabelPaint normalPaint = labelPaint(normalDraw, button);
+        try {
+            labelVisible = DrawHooks.method(button, "l0", boolean.class);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            module.warn("Keeping the letter halo without local softening", error);
+        }
 
         // Keep the mode setter and text getter calls visible to LSPosed.
         for (Method caller : new Method[]{shift, autoShift, floatDraw, normalDraw}) module.deoptimize(caller);
         module.intercept(shift, chain -> scoped(shiftSource, chain.getThisObject(), chain));
         module.intercept(setUpperMode, this::rememberShift);
         module.intercept(mainText, this::mainText);
-        module.intercept(floatDraw, chain -> drawLabel(upperMode, chain));
-        module.intercept(normalDraw, chain -> drawLabel(upperMode, chain));
+        module.intercept(floatDraw, chain -> drawLabel(upperMode, floatPaint, chain));
+        module.intercept(normalDraw, chain -> drawLabel(upperMode, normalPaint, chain));
+    }
+
+    private LabelPaint labelPaint(Method drawer, Class<?> button) {
+        try {
+            return new LabelPaint(DrawHooks.field(drawer.getDeclaringClass(), "i", Paint.class),
+                    DrawHooks.method(button, "q", int.class));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            module.warn("Keeping original photo key labels", error);
+            return null;
+        }
     }
 
     private Object rememberShift(XposedInterface.Chain chain) throws Throwable {
@@ -67,7 +92,7 @@ final class AlphaKeyLabels {
         return mode == requestedMode ? chain.proceed() : chain.proceed(new Object[]{mode});
     }
 
-    private Object drawLabel(Method upperMode, XposedInterface.Chain chain) throws Throwable {
+    private Object drawLabel(Method upperMode, LabelPaint colors, XposedInterface.Chain chain) throws Throwable {
         KeyboardStyle style = module.style();
         if (style == null) return chain.proceed();
         View keyboard = (View) owner.invoke(chain.getThisObject());
@@ -77,8 +102,59 @@ final class AlphaKeyLabels {
         char letter = keyLetter(prefix, (String) keyId.invoke(keyData.invoke(key)));
         if (letter == 0) return chain.proceed();
         int mode = (int) upperMode.invoke(keyboard);
-        return scoped(drawing, new Label(key, letter, mode, mode == SHIFT_ONCE && manuallyShifted.contains(keyboard)),
-                chain);
+        Paint outlined = colors == null || photoHaloFailed || !style.hasPhotoBackdrop() ? null
+                : applyPhotoHalo(colors, chain, style, keyboard, key, letter);
+        try {
+            return scoped(drawing, new Label(key, letter, mode, mode == SHIFT_ONCE && manuallyShifted.contains(keyboard)),
+                    chain);
+        } finally {
+            if (outlined != null) outlined.clearShadowLayer();
+        }
+    }
+
+    private Paint applyPhotoHalo(LabelPaint colors, XposedInterface.Chain chain, KeyboardStyle style,
+                                 View keyboard, Object key, char letter) {
+        try {
+            Paint paint = (Paint) colors.field().get(chain.getThisObject());
+            if (paint == null) return null;
+            // The native drawer sets the main glyph colour from this getter right before drawing.
+            int ink = (int) colors.color().invoke(key);
+            if ((ink >>> 24) == 0) return null;
+            float density = keyboard.getResources().getDisplayMetrics().density;
+            int strength = 0;
+            if (labelVisible != null && style.hasLabelBacking()) {
+                try {
+                    if (!(boolean) labelVisible.invoke(key)) return null;
+                    Rect rect = (Rect) bounds.invoke(key);
+                    if (rect != null) strength = style.drawLabelBacking((Canvas) chain.getArg(0), keyboard,
+                            key, letter, rect, density, lightInk(ink), ink >>> 24);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                    labelVisible = null;
+                    module.warn("Falling back to the letter halo", error);
+                }
+            }
+            if (paint.getShadowLayerRadius() > 0f) return null;
+            int halo = contrastHalo(ink);
+            if (strength > 0) halo = (ink & 0xFF000000) | (halo & 0xFFFFFF);
+            float radius = LABEL_HALO_DP + .45f * strength / LabelReadability.STRONG_OPACITY;
+            paint.setShadowLayer(radius * density, 0f, 0f, halo);
+            return paint;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            photoHaloFailed = true;
+            module.warn("Keeping original photo key labels", error);
+            return null;
+        }
+    }
+
+    private static boolean lightInk(int ink) {
+        int brightness = 299 * (ink >>> 16 & 255) + 587 * (ink >>> 8 & 255) + 114 * (ink & 255);
+        return brightness >= 132_000;
+    }
+
+    static int contrastHalo(int ink) {
+        int outline = lightInk(ink) ? 0x111820 : 0xF9FCFF;
+        int alpha = ((ink >>> 24) * 242 + 127) / 255;
+        return alpha << 24 | outline;
     }
 
     private Object mainText(XposedInterface.Chain chain) throws Throwable {
@@ -135,4 +211,5 @@ final class AlphaKeyLabels {
     }
 
     private record Label(Object key, char letter, int mode, boolean manual) {}
+    private record LabelPaint(Field field, Method color) {}
 }

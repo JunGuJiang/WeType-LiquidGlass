@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "WeType-COUI"
+rootProject.name = "WeType-LiquidGlass"
 include(":app")

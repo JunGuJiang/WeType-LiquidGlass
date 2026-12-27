@@ -76,7 +76,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val WETYPE = "com.tencent.wetype"
-private const val PROJECT = "https://github.com/qttkx213/WeType-COUI"
+private const val PROJECT = "https://github.com/JunGuJiang/WeType-LiquidGlass"
 
 // LSPosed 只保留一个监听器，不能让它持有 Activity。
 private object Framework : XposedServiceHelper.OnServiceListener {
@@ -407,13 +407,17 @@ class ModuleSettings : ComponentActivity() {
         Label(stringResource(R.string.module_name), CouiTextKind.TopBar)
         Value("v${BuildConfig.VERSION_NAME}")
         Group {
-            Link(stringResource(R.string.developer), "qttkx213", "https://github.com/qttkx213")
+            Link(stringResource(R.string.developer), "JunGuJiang", "https://github.com/JunGuJiang")
+            Divider()
+            Link("上游 · 微键", "qttkx213", "https://github.com/qttkx213/WeType-COUI")
             Divider()
             Link(stringResource(R.string.source), "GitHub", PROJECT)
             Divider()
             Link(stringResource(R.string.license), "MPL 2.0", "$PROJECT/blob/main/LICENSE")
         }
         Group(title = stringResource(R.string.thanks)) {
+            Link("AndroidLiquidGlass", "Kyant0", "https://github.com/Kyant0/AndroidLiquidGlass")
+            Divider()
             Link("COUI-Kit", "ItosEO", "https://github.com/ItosEO/COUI-Kit")
             Divider()
             Link("libxposed", "API · Service", "https://github.com/libxposed")

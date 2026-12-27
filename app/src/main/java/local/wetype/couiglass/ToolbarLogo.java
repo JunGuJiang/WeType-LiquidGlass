@@ -8,25 +8,15 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
-import android.util.StateSet;
-import android.view.View;
-import android.widget.ImageView;
 
-import java.lang.ref.WeakReference;
-
-/** Draws the stock logo glyph over the TopAppBar face, with the baked-in disc removed. */
+/** Draws just the stock logo glyph, with the baked-in disc removed. */
 final class ToolbarLogo extends Drawable {
-    private static final int[] PRESSED = {android.R.attr.state_pressed};
-    private static final int[] SELECTED = {android.R.attr.state_selected};
     private static final int SIZE = 96;
-    private final KeyboardStyle style;
-    private final WeakReference<ImageView> image;
     final Drawable original;
     private final Bitmap glyph;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final float density;
 
-    static ToolbarLogo create(KeyboardStyle style, ImageView view, Drawable original) {
+    static ToolbarLogo create(Drawable original) {
         if (original.getIntrinsicWidth() <= 0 || original.getIntrinsicHeight() <= 0) return null;
         Bitmap image = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
         Rect initial = new Rect(original.getBounds());
@@ -59,35 +49,22 @@ final class ToolbarLogo extends Drawable {
             }
             image.setPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE);
         }
-        return new ToolbarLogo(style, view, original, image);
+        return new ToolbarLogo(original, image);
     }
 
     private static int removeWhite(int channel, int alpha, int foreground, int white) {
         return Math.max(0, Math.min(255, (channel * alpha - white * 255) / foreground));
     }
 
-    private ToolbarLogo(KeyboardStyle style, ImageView view, Drawable original, Bitmap glyph) {
-        this.style = style;
+    private ToolbarLogo(Drawable original, Bitmap glyph) {
         this.original = original;
         this.glyph = glyph;
-        image = new WeakReference<>(view);
-        density = view.getResources().getDisplayMetrics().density;
     }
 
     @Override public void draw(Canvas canvas) {
-        Rect r = getBounds();
-        ImageView view = image.get();
-        View owner = view != null && view.getParent() instanceof View parent ? parent : view;
-        boolean active = (owner != null && owner.isPressed()) || StateSet.stateSetMatches(PRESSED, getState())
-                || StateSet.stateSetMatches(SELECTED, getState());
-        IconButtonMotion.Press motion = style.motion().sample(view);
-        style.material().draw(canvas, r.left, r.top, r.right, r.bottom, density, paint.getAlpha(),
-                active, style.dark(), motion);
-        canvas.drawBitmap(glyph, null, r, paint);
+        canvas.drawBitmap(glyph, null, getBounds(), paint);
     }
 
-    @Override public boolean isStateful() { return true; }
-    @Override protected boolean onStateChange(int[] state) { invalidateSelf(); return true; }
     @Override public int getIntrinsicWidth() { return original.getIntrinsicWidth(); }
     @Override public int getIntrinsicHeight() { return original.getIntrinsicHeight(); }
     @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }

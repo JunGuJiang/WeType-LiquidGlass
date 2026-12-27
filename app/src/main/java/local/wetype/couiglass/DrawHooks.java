@@ -19,6 +19,7 @@ import io.github.libxposed.api.XposedInterface;
 final class DrawHooks {
     private static final String KEYS = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.";
     private static final String EMOJI_KEYBOARD = KEYS + "S11EmojiKeyboard";
+    private static final String NUMBER_KEYBOARD = KEYS + "S4NumberKeyboard";
     private static final String SYMBOL_CONTENT = "com.tencent.wetype.plugin.hld.symbol.ImeSymbolKeyboardView";
     private static final String HANDWRITING_T9 = KEYS + "S27HandwriteT9Keyboard";
     private static final String HANDWRITING_T26 = KEYS + "S28HandwriteT26Keyboard";
@@ -91,7 +92,8 @@ final class DrawHooks {
                 String name = HostMembers.keyAlias(keyLookup, "recordActionButton", "o2", "m2");
                 module.intercept(method(keyLookup.getDeclaringClass(), name, void.class, MotionEvent.class), this::recordKey);
             });
-            module.installFeature("Letter labels", () -> new AlphaKeyLabels(module, owner, keyData, keyId).install(loader, keyLookup));
+            module.installFeature("Letter labels", () ->
+                    new AlphaKeyLabels(module, owner, keyData, keyId, bounds).install(loader, keyLookup));
         }
         try {
             Class<?> alpha = Class.forName(KEYS + "drawmethod.h", false, loader);
@@ -192,9 +194,24 @@ final class DrawHooks {
         if (rect == null || Color.alpha(color) == 0) return false;
         RectF face = keyFace(view, key, rect);
         float density = view.getResources().getDisplayMetrics().density;
-        boolean pressed = !handwritingDecoration(view, key) && "press".equals(pressedState.invoke(key));
-        return style.material().draw(canvas, face.left, face.top, face.right, face.bottom, density,
-                Color.alpha(color), pressed, CouiPalette.darkKey(style.dark(), color), style.motion().sample(key));
+        boolean dark = CouiPalette.darkKey(style.dark(), color);
+        boolean decoration = handwritingDecoration(view, key);
+        boolean pressed = !decoration && "press".equals(pressedState.invoke(key));
+        IconButtonMotion.Press motion = style.motion().sample(key);
+        int opacity = Color.alpha(color);
+        // S4 can promote its return arrow to a white action glyph on a light keyboard.
+        boolean accent = dark && !style.dark();
+        boolean glassBack = accent && style.hasPhotoBackdrop() && NUMBER_KEYBOARD.equals(view.getClass().getName())
+                && "back".equals(keyId.invoke(keyData.invoke(key)));
+        if (decoration || (accent && !glassBack)) {
+            return style.material().draw(canvas, face.left, face.top, face.right, face.bottom, density,
+                    opacity, pressed, dark, motion);
+        }
+        float radius = KeySurface.radius(face.width(), face.height(), density);
+        style.drawKeySkin(canvas, view, face, radius, density, opacity, motion);
+        if (glassBack) style.material().shadeArrow(canvas, face, opacity);
+        return style.material().drawKey(canvas, face.left, face.top, face.right, face.bottom, density,
+                opacity, pressed, dark, motion);
     }
 
     private Object drawRelease(XposedInterface.Chain chain) throws Throwable {
@@ -373,7 +390,7 @@ final class DrawHooks {
         }
     }
 
-    private static Field field(Class<?> owner, String name, Class<?> type) throws ReflectiveOperationException {
+    static Field field(Class<?> owner, String name, Class<?> type) throws ReflectiveOperationException {
         Field field = owner.getDeclaredField(name);
         if (field.getType() != type) throw new NoSuchFieldException(owner.getName() + "." + name);
         field.setAccessible(true);

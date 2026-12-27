@@ -5,6 +5,20 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class HostResourcesTest {
+    @Test public void recognizesBothListsAndAllFourInflatedReadingStatesAfterRenumbering() {
+        var symbols = java.util.Map.of(
+                "clipboard_description_bg", 0x7f09013c, "clipboard_empty_bg", 0x7f09013e,
+                "clipboard_enable_success_bg", 0x7f090142, "custom_phrase_empty_bg", 0x7f090195,
+                "t15_clipboard_list", 0x7f090558, "t15_custom_phrase_list", 0x7f090559);
+        var ids = HostResources.bind((type, name) ->
+                "id".equals(type) && symbols.containsKey(name) ? symbols.get(name) + 0x1000 : 0);
+        for (int id : symbols.values()) {
+            assertEquals(id, ids.reference(id + 0x1000));
+            assertEquals(id + 0x1000, ids.resource(id));
+        }
+        assertEquals(-1, ids.reference(0x7f09013c));
+    }
+
     @Test public void bindsRenumberedIdsByOriginalSymbolAndType() {
         int movedKeyboard = 0x7f090900;
         int movedTitle = 0x7f110902;

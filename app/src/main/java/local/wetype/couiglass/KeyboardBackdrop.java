@@ -81,7 +81,7 @@ final class KeyboardBackdrop {
         if (installedRoot == null || this.dark != dark || this.density != density
                 || !nextCorners.equals(corners) || usedBlur != blur) {
             if (installedRoot != null) installedRoot.setVisible(false, false);
-            Drawable region = blur ? createBlurDrawable(density, nextCorners) : null;
+            Drawable region = blur ? createBlurDrawable(density, nextCorners, dark) : null;
             usedBlur = region != null;
             corners = nextCorners;
             this.dark = dark;
@@ -212,7 +212,7 @@ final class KeyboardBackdrop {
     }
 
     // Only Android's compositor can sample the app below the screen-sized IME window.
-    private Drawable createBlurDrawable(float density, Corners corners) {
+    private Drawable createBlurDrawable(float density, Corners corners, boolean dark) {
         Drawable blur = null;
         try {
             Object viewRoot = View.class.getMethod("getViewRootImpl").invoke(root);
@@ -224,7 +224,7 @@ final class KeyboardBackdrop {
                     .invoke(blur, corners.top(), corners.top(), corners.bottomLeft(), corners.bottomRight());
             type.getMethod("setColor", int.class).invoke(blur, Color.TRANSPARENT);
             // One window sample covers the toolbar and keys throughout press and page animations.
-            type.getMethod("setBlurRadius", int.class).invoke(blur, Math.round(30f * density));
+            type.getMethod("setBlurRadius", int.class).invoke(blur, Math.round(CouiPalette.panelBlurDp(dark) * density));
             Log.i(TAG, "Applied regional IME blur");
             return blur;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {

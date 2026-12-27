@@ -1,7 +1,7 @@
 <resources>
     <color name="launcher_blue">#246BEE</color>
-    <string name="module_name">微键</string>
-    <string name="module_description">为微信输入法提供 COUI 玻璃键面和实时背景模糊</string>
+    <string name="module_name">微键 · 液态玻璃</string>
+    <string name="module_description">为微信输入法提供按键折射、自定义背景和 COUI 跟手动效</string>
     <string name="home">首页</string>
     <string name="features">功能</string>
     <string name="about">关于</string>

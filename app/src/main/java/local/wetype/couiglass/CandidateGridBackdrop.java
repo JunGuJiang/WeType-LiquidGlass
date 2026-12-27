@@ -87,7 +87,8 @@ final class CandidateGridBackdrop {
             transform.postConcat(KeyboardLayers.localToRoot(key, root, intoList));
             movingBounds.set(keyBounds);
             transform.mapRect(movingBounds);
-            transform.postTranslate(KeyboardLayers.horizontalShift(movingBounds, root.getWidth()), 0f);
+            style.layers().correctCandidateTransform(transform, movingBounds, KeySurface.radius(
+                    keyBounds.width(), keyBounds.height(), key.getResources().getDisplayMetrics().density));
             transform.postConcat(KeyboardLayers.localToRoot(root, list, intoList));
         } else {
             transform.postConcat(KeyboardLayers.localToRoot(key, list, intoList));

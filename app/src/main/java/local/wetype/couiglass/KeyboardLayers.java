@@ -25,6 +25,7 @@ final class KeyboardLayers {
     private final KeyboardStyle style;
     private final RenderNode keyboard = new RenderNode("WeType keyboard content");
     private final CouiBackdropBlur blurred = new CouiBackdropBlur();
+    private final LiquidKeyLens lens = new LiquidKeyLens();
     private final CandidateGridBackdrop candidateGrid = new CandidateGridBackdrop();
     private final ExpandedCandidates expandedCandidates;
     private final Map<Object, LiftedKey> lifted = new IdentityHashMap<>();
@@ -36,6 +37,9 @@ final class KeyboardLayers {
     private final RectF faceBounds = new RectF();
     private final Rect visibleFace = new Rect();
     private final Matrix previewFit = new Matrix();
+    private final Matrix edgeMapping = new Matrix();
+    private final RectF edgeBounds = new RectF();
+    private final float[] edgeShift = new float[2];
     private View root;
     private View dockedRoot;
     private FloatingKeyboard floating;
@@ -120,6 +124,19 @@ final class KeyboardLayers {
     }
     ExpandedCandidates expandedCandidates() { return expandedCandidates; }
     CandidateGridBackdrop candidateGrid() { return candidateGrid; }
+    LiquidKeyLens lens() { return lens; }
+    boolean isRecording() { return recording; }
+
+    // Apply exactly the same window limits to sampling and to the lifted display list.
+    void correctPhotoPose(View view, RectF face, Matrix pose, float radius) {
+        edgeBounds.set(face);
+        pose.mapRect(edgeBounds);
+        localToRoot(view, root, edgeMapping).mapRect(edgeBounds);
+        windowShift(edgeBounds, radius, false);
+        if (edgeShift[0] == 0f && edgeShift[1] == 0f) return;
+        localToRoot(root, view, edgeMapping).mapVectors(edgeShift);
+        pose.postTranslate(edgeShift[0], edgeShift[1]);
+    }
 
     void openPopup(View view, View body, Rect sourceKey) {
         if (root == null || !root.isHardwareAccelerated() || !(view.getParent() instanceof ViewGroup)) return;
@@ -172,6 +189,7 @@ final class KeyboardLayers {
         lifted.clear();
         foreground.clear();
         blurred.clear();
+        lens.clear();
         candidateGrid.clear();
         expandedCandidates.clear();
         keyboard.discardDisplayList();
@@ -203,20 +221,57 @@ final class KeyboardLayers {
         // below both passes, so only same-window content is filtered here.
         blurMask.rewind();
         float blurStrength = 0f;
+        int heldKeys = 0;
+        Object heldKey = null;
+        boolean hasViewControl = false;
         var keys = lifted.entrySet().iterator();
         while (keys.hasNext()) {
             var entry = keys.next();
-            LiftedKey key = entry.getValue();
-            IconButtonMotion.Press press = style.motion().sample(entry.getKey());
-            if (press == null || !press.overflows() || !style.visible(key.view)) {
+            Object id = entry.getKey();
+            IconButtonMotion.Press press = style.motion().sample(id);
+            if (press == null || !press.overflows() || !style.visible(entry.getValue().view)) {
                 keys.remove();
                 continue;
             }
-            float strength = candidateGrid.owns(key.view) ? 0f : press.backdropStrength();
-            placeKey(root, key, strength > 0f);
-            blurStrength = Math.max(blurStrength, strength);
+            if (press.getPointerId() >= 0) {
+                heldKeys++;
+                heldKey = id;
+            }
+            hasViewControl |= id instanceof View view && !ButtonBackground.usesGlass(view);
+        }
+
+        Object lensTarget = null;
+        GlassEffect effect = style.glassEffect();
+        // A known photo is sampled directly by every moving key, with no offscreen filter.
+        if (effect != GlassEffect.CLEAR && !style.hasSkinTexture()
+                && !hasViewControl && visiblePopup == null && strokePopup == null
+                && KeyOptics.hasSingleLensTarget(heldKeys, lifted.size())) {
+            lensTarget = heldKeys == 1 ? heldKey : lifted.keySet().iterator().next();
+        }
+        int lensLevel = 0;
+        LiftedKey lensKey = null;
+        for (var entry : lifted.entrySet()) {
+            Object id = entry.getKey();
+            LiftedKey key = entry.getValue();
+            IconButtonMotion.Press press = style.motion().sample(id);
+            // Self-drawn keys have model identities. Toolbar controls and cards use Views.
+            if (lensTarget != null && id == lensTarget) {
+                lensKey = key;
+                lensLevel = effect.dragLevel(KeyOptics.level(true, press.getAnimate(),
+                        press.backdropStrength(), press.getStrength()));
+                placeKey(root, key, lensLevel > 0);
+                continue;
+            }
+            if (id instanceof View view && !ButtonBackground.usesGlass(view)) {
+                float strength = candidateGrid.owns(key.view) ? 0f : press.backdropStrength();
+                placeKey(root, key, strength > 0f);
+                blurStrength = Math.max(blurStrength, strength);
+            } else {
+                placeKey(root, key, false);
+            }
             foreground.add(key);
         }
+        if (lensKey != null) foreground.add(lensKey);
         if (visiblePopup != null) {
             visiblePopup.addBackdrop(blurMask);
             blurStrength = Math.max(blurStrength, visiblePopup.getOpacity());
@@ -226,10 +281,11 @@ final class KeyboardLayers {
             blurStrength = Math.max(blurStrength, strokePopup.getOpacity());
         }
 
-        if (blurMask.isEmpty() || blurStrength <= 0f || !blurred.draw(canvas, keyboard, blurMask, width, height,
-                7f * root.getResources().getDisplayMetrics().density, blurStrength, Color.TRANSPARENT)) {
-            canvas.drawRenderNode(keyboard);
-        }
+        boolean filtered = lensKey != null && lensLevel > 0
+                ? lens.draw(canvas, root, keyboard, blurMask, lensKey.radius, lensLevel)
+                : blurStrength > 0f && !blurMask.isEmpty() && blurred.draw(canvas, keyboard, blurMask, width, height,
+                        7f * root.getResources().getDisplayMetrics().density, blurStrength, Color.TRANSPARENT);
+        if (!filtered) canvas.drawRenderNode(keyboard);
         for (LiftedKey key : foreground) {
             int saved = canvas.save();
             canvas.concat(key.mapping);
@@ -300,18 +356,8 @@ final class KeyboardLayers {
             key.mapping.postConcat(previewFit);
             facePath.transform(previewFit);
         } else {
-            // The floating body is clipped below the grip and above the resize strip.
-            float vertical = 0f;
-            int inset = 0;
-            if (floating != null || key.clipboard) {
-                vertical = Math.max(0f, -faceBounds.top) - Math.max(0f, faceBounds.bottom - root.getHeight());
-            }
-            if (floating != null) {
-                inset = floating.keyInset(faceBounds.top + vertical, faceBounds.bottom + vertical,
-                        key.radius, faceBounds.width());
-            }
-            float horizontal = Math.max(0f, inset - faceBounds.left)
-                    - Math.max(0f, faceBounds.right + inset - root.getWidth());
+            windowShift(faceBounds, key.radius, key.clipboard);
+            float horizontal = edgeShift[0], vertical = edgeShift[1];
             if (horizontal != 0f || vertical != 0f) {
                 key.mapping.postTranslate(horizontal, vertical);
                 facePath.offset(horizontal, vertical);
@@ -320,8 +366,21 @@ final class KeyboardLayers {
         if (blur) blurMask.addPath(facePath);
     }
 
-    static float horizontalShift(RectF bounds, int width) {
-        return Math.max(0f, -bounds.left) - Math.max(0f, bounds.right - width);
+    private void windowShift(RectF bounds, float radius, boolean clipboard) {
+        float dy = floating != null || clipboard ? edgeCorrection(bounds.top, bounds.bottom, root.getHeight(), 0) : 0f;
+        int inset = floating == null ? 0
+                : floating.keyInset(bounds.top + dy, bounds.bottom + dy, radius, bounds.width());
+        edgeShift[0] = edgeCorrection(bounds.left, bounds.right, root.getWidth(), inset);
+        edgeShift[1] = dy;
+    }
+
+    void correctCandidateTransform(Matrix transform, RectF bounds, float radius) {
+        windowShift(bounds, radius, false);
+        transform.postTranslate(edgeShift[0], edgeShift[1]);
+    }
+
+    static float edgeCorrection(float start, float end, int extent, int inset) {
+        return Math.max(0f, inset - start) - Math.max(0f, end + inset - extent);
     }
 
     static Matrix localToRoot(View view, View root, Matrix into) {

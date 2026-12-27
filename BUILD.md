@@ -38,6 +38,7 @@ Windows 也可运行 `build.ps1`。该脚本默认使用仓库旁边的 `Android
 | `ModuleSettings.kt`、`KeyboardRuntime.kt`、`HotUpdateBlocker.java` | 桌面与 LSPosed 设置、键盘状态和 RFix 热补丁拦截 |
 | `KeyboardStyle.java`、`KeyboardBackdrop.java`、`KeyboardPanelLight.kt` | 材质挂载、系统底板模糊和轮廓光 |
 | `IconButtonMotion.kt`、`DrawHooks.java`、`KeyboardLayers.java` | 触摸反馈、自绘键接入和拖起组件绘制 |
+| `LiquidKeyLight.java`、`LiquidKeyLens.java`、`KeyOptics.java` | 普通自绘键高光、局部折射、柔化和采样限制 |
 | `CouiBackdropBlur.java`、`CandidateGridBackdrop.java` | 同窗采样和展开候选删除键模糊 |
 | `ListEdgeFade.java`、`GroupCard.java` | 候选与卡片列表边缘的渐隐、剪贴板与常用语卡片材质 |
 | `CouiSegmentButton.kt`、`SegmentedTabs.kt`、`SymbolCategories.kt`、`KeyboardControls.kt` | 分段、滑选、表情和数字符号 |
@@ -46,7 +47,18 @@ Windows 也可运行 `build.ps1`。该脚本默认使用仓库旁边的 `Android
 
 源码位于 `app/src/main/java/local/wetype/couiglass/`。当前在微信输入法 4.0.2（`60201`）实机验收。模块不再按单个版本码启停；遇到无法识别的接口时，相关功能可能回退到输入法原样。适配新版本时，先核对布局、资源名和方法签名，再验证输入与页面切换。
 
+## 与上游同步
+
+独立仓库保留 [微键](https://github.com/qttkx213/WeType-COUI) 的提交历史。维护时将原仓库设为 `upstream`，获取其 `main` 分支，在独立分支合并并复测后再更新本项目。
+
 ## 验收
+
+- 检查模块首页的状态、字母大小写和「关于」链接。外观设置在微信输入法首页，需单独检查选图与恢复。
+- 悬浮键盘移动、缩放后拖动四角按键，检查折射跟随和回弹。交替使用半屏手写与全屏手写，检查符号栏方向及翻页。
+- 检查拼音候选的间距、剪贴板侧滑与返回键盘后的图片恢复。历史模拟测试见 [R10 回归清单](docs/r10-regression.md)。
+
+
+本项目需额外检查[普通键交互、回退和功耗对照](docs/liquid-keys.md)。
 
 - 在 ColorOS 17 用目标输入法测深浅色、按键回弹、候选左栏、复制预览四向拖动、符号栏触边和工具页进退。检查功能页开合时表头和两侧按钮是否完整，主键盘的页面是否直接切换。
 - 在候选、剪贴板和常用语列表的边缘停在半行，检查文字与键面同步渐隐、完整行清晰。横滑长文字和侧滑菜单，检查滚动与点击。

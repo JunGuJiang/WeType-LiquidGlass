@@ -56,6 +56,8 @@ internal object ToolbarPager {
     private const val SCROLL_STATE_IDLE = 0
     private const val SCROLL_STATE_DRAGGING = 1
     private const val MAX_PAGES = 4
+    private val pagerClip = Rect()
+    private val cardClip = Rect()
 
     /** A card inside a swipeable toolbar page. */
     @JvmStatic
@@ -132,6 +134,27 @@ internal object ToolbarPager {
     }
 
     @JvmStatic
+    fun invalidateMovingCards(pager: ViewGroup) {
+        if (!pager.getGlobalVisibleRect(pagerClip)) return
+        for (index in 0 until pager.childCount) {
+            val page = pager.getChildAt(index)
+            invalidateMovingRow(page.findHostViewById(FIRST_PAGE_ROW))
+            invalidateMovingRow(page.findHostViewById(SECOND_PAGE_ROW))
+            invalidateMovingRow(page.findHostViewById(PLUS_PAGE_COLUMN))
+        }
+    }
+
+    private fun invalidateMovingRow(row: ViewGroup?) {
+        if (row == null || !row.getGlobalVisibleRect(cardClip) || !Rect.intersects(pagerClip, cardClip)) return
+        for (index in 0 until row.childCount) {
+            val card = row.getChildAt(index)
+            val background = ButtonBackground.find(card.background) ?: continue
+            if (background.glass && card.alpha > 0f && card.getGlobalVisibleRect(cardClip)
+                && Rect.intersects(pagerClip, cardClip)) background.invalidateSelf()
+        }
+    }
+
+    @JvmStatic
     @Throws(ReflectiveOperationException::class)
     fun install(module: WeTypeModule, loader: ClassLoader) {
         val keyboard = Class.forName(HOST + "keyboard.S10SettingsKeyboard", false, loader)
@@ -153,6 +176,20 @@ internal object ToolbarPager {
                 if (state == SCROLL_STATE_IDLE) indicatorFor(view)?.postInvalidateOnAnimation()
             }
             chain.proceed()
+        }
+        module.installFeature("Toolbar refraction during paging") {
+            val recycler = pager.superclass ?: throw NoSuchMethodException("S10 pager superclass")
+            val scrolled = DrawHooks.method(recycler, "dispatchOnScrolled", Void.TYPE,
+                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            module.intercept(scrolled) { chain ->
+                val result = chain.proceed()
+                val view = chain.thisObject
+                if (view is ViewGroup && view.hostId == PAGER && native.type.isInstance(view)) {
+                    // Child display lists survive RecyclerView offsets. Refresh the glass at the new positions.
+                    module.style()?.toolbarPageMoved(view)
+                }
+                result
+            }
         }
         module.intercept(attach) { chain ->
             val result = chain.proceed()

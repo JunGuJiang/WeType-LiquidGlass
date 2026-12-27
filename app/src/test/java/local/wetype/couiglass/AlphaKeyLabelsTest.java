@@ -7,6 +7,13 @@ import static org.junit.Assert.assertEquals;
 public final class AlphaKeyLabelsTest {
     private static final String KEYS = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.";
 
+    @Test public void photoHaloContrastsWithNativeInkAndFollowsItsAlpha() {
+        assertEquals(0xF2F9FCFF, AlphaKeyLabels.contrastHalo(0xFF181A1C));
+        assertEquals(0xF2111820, AlphaKeyLabels.contrastHalo(0xFFF5F5F5));
+        assertEquals(0x79111820, AlphaKeyLabels.contrastHalo(0x80F5F5F5));
+        assertEquals(0, AlphaKeyLabels.contrastHalo(0x00F5F5F5) >>> 24);
+    }
+
     @Test public void displaysLowercaseUntilExplicitShiftOrCapsLock() {
         char q = AlphaKeyLabels.keyLetter(AlphaKeyLabels.keyPrefix(KEYS + "S2ChineseQwertyKeyboard"), "S2_key_q");
         char a = AlphaKeyLabels.keyLetter(AlphaKeyLabels.keyPrefix(KEYS + "S3EnglishQwertyKeyboard"), "S3_key_a");

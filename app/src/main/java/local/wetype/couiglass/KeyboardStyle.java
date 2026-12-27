@@ -2,8 +2,12 @@ package local.wetype.couiglass;
 
 import static local.wetype.couiglass.HostResources.find;
 import static local.wetype.couiglass.HostResources.hostId;
+import static local.wetype.couiglass.PhotoPage.CLIPBOARD_PANEL;
+import static local.wetype.couiglass.PhotoPage.EMOJI_PANEL;
+import static local.wetype.couiglass.PhotoPage.KEYBOARD_CHOOSER;
 
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -16,6 +20,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -50,6 +55,7 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
     private static final int TOOLBAR_LIST = 0x7f0901c2;
     private static final int SETTINGS_TOOLBAR_LIST = 0x7f0904fe;
     private static final int SETTINGS_BACK = 0x7f0904e7;
+    private static final int SETTINGS_HEADER = 0x7f0904ed;
     private static final int TOOLBAR_HIDE = 0x7f0901b3;
     private static final int TOOLBAR_RECENT = 0x7f0901b8;
     private static final int EMOJI_CATEGORY = 0x7f09020a;
@@ -67,6 +73,10 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
     static final int CANDIDATE_TABS = 0x7f090108;
     private static final int CLIPBOARD_LIST = 0x7f090558;
     private static final int PHRASE_LIST = 0x7f090559;
+    private static final int CLIPBOARD_DESCRIPTION = 0x7f09013c;
+    private static final int CLIPBOARD_EMPTY = 0x7f09013e;
+    private static final int CLIPBOARD_SUCCESS = 0x7f090142;
+    private static final int PHRASE_EMPTY = 0x7f090195;
     private static final int SCROLL_CONTAINER_LIST = 0x7f0904af;
     static final int CLIPBOARD_ENTRY = 0x7f090144;
     static final int CLIPBOARD_FOLD_BACK = 0x7f090145;
@@ -83,19 +93,21 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
     private static final ColorFilter LIGHT_TOOLBAR_ICON = new PorterDuffColorFilter(0xFF626265, PorterDuff.Mode.SRC_IN);
     private static final ColorFilter DARK_TOOLBAR_ICON = new PorterDuffColorFilter(0xFFB6B6BC, PorterDuff.Mode.SRC_IN);
     private static final String SELF_DRAW = PREFIX + "keyboard.selfdraw.";
-    private static final String EMOJI_PANEL = SELF_DRAW + "S11EmojiKeyboard";
-    private static final String CLIPBOARD_PANEL = PREFIX + "keyboard.S15CustomPhraseAndClipboardKeyboard";
     private static final String CLIPBOARD_CLEAN_PANEL = PREFIX + "keyboard.S29ClipboardCleanRecordKeyboard";
-    private static final String KEYBOARD_CHOOSER = PREFIX + "keyboard.S30KeyboardChooseKeyboard";
-    static final String INLINE_CHOOSER = PREFIX + "view.settingkeyboard.S10SettingKeyboardTypeView";
-    static final String INLINE_TOOLBAR = PREFIX + "view.settingkeyboard.S10SettingCustomToolbarView";
-    static final String INLINE_PLUS = PREFIX + "view.settingkeyboard.S10SettingPlusModeOpenView";
-    static final String INLINE_OFFLINE_VOICE = PREFIX + "view.settingkeyboard.S10SettingOfflineVoiceGuideView";
+    static final String INLINE_CHOOSER = PhotoPage.INLINE_CHOOSER;
+    static final String INLINE_TOOLBAR = PhotoPage.INLINE_TOOLBAR;
+    static final String INLINE_PLUS = PhotoPage.INLINE_PLUS;
+    static final String INLINE_OFFLINE_VOICE = PhotoPage.INLINE_OFFLINE_VOICE;
     private final WeTypeModule module;
     private final InputMethodService service;
     private final Class<?> keyView;
     private final Method readDarkSkin;
     private final KeySurface material;
+    private final KeyboardPhoto appearance;
+    private final KeyboardControls.NumericHosts numericHosts = new KeyboardControls.NumericHosts();
+    private final ToolLabels toolLabels = new ToolLabels();
+    private final ToolLabelShade toolShade = new ToolLabelShade();
+    private View toolHeader;
     private final IconButtonMotion motion = new IconButtonMotion();
     private final ClipboardPreviewControls clipboardPreview = new ClipboardPreviewControls(this);
     private final ClipboardRows clipboardRows = new ClipboardRows(this);
@@ -119,7 +131,22 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
     private boolean rootReady;
     private boolean hasStyledButtons;
     private boolean reportedLayout;
+    private View skinPlate;
+    private View upperSkinPlate;
+    private View candidateSurface;
+    private Bitmap skinBitmap;
+    private Bitmap lensSource;
+    private int skinGeneration;
+    private final RectF skinInRoot = new RectF();
+    private View mappedKeyboard;
+    private final RectF skinInKeyboard = new RectF();
+    private final RectF mappedSkin = new RectF();
+    private final RectF buttonFace = new RectF();
+    private final Matrix skinMapping = new Matrix();
+    private final Matrix keyPose = new Matrix();
+    private final float[] skinMatrixValues = new float[9];
     private View overlayPanel;
+    private View photoPanel;
     private View candidateAction;
     private FrameLayout.LayoutParams originalActionLayout;
     private FrameLayout.LayoutParams alignedActionLayout;
@@ -151,9 +178,14 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         this.keyView = keyView;
         this.readDarkSkin = readDarkSkin;
         windowManager = service.getSystemService(WindowManager.class);
+        appearance = new KeyboardPhoto(service, this::refreshAppearance);
     }
 
     boolean dark() { return dark; }
+    GlassEffect glassEffect() { return appearance.effect(); }
+    boolean hasSkinTexture() { return skinBitmap != null; }
+    boolean hasPhotoBackdrop() { return skinBitmap != null && appearance.photoSurface() != null; }
+    boolean hasLabelBacking() { return appearance.labels() != null; }
     KeySurface material() { return material; }
 
     IconButtonMotion motion() { return motion; }
@@ -255,6 +287,13 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         root.invalidate();
     }
 
+    private void refreshAppearance() {
+        if (!shown || root == null || !root.isAttachedToWindow()) return;
+        layoutDirty = true;
+        layers.lens().clearSkin();
+        invalidateTree(root);
+    }
+
     @Override public void onViewAttachedToWindow(View view) {
         if (view != root || !shown) return;
         startWatching();
@@ -283,19 +322,45 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
 
     private boolean syncLayout() {
         boolean pinyinLayoutChanged = false;
-        if (layoutDirty || backgroundChanged() || rootReady && ToolbarPager.needsCardRepair(this, root)
-                || overlayPanel != null && (!visible(overlayPanel) || coveredViewChanged())) {
+        boolean hadPhoto = hasPhotoBackdrop();
+        boolean rebuild = layoutDirty || photoPanel != null && !visible(photoPanel)
+                || backgroundChanged() || rootReady && ToolbarPager.needsCardRepair(this, root)
+                || overlayPanel != null && (!visible(overlayPanel) || coveredViewChanged());
+        if (rebuild) {
             layoutDirty = false;
             pinyinLayoutChanged = reconcile();
         }
+        View readingPanel = overlayVisible(CLIPBOARD_PANEL) ? overlayPanel : null;
+        View previousSurface = appearance.photoSurface();
+        View panel = photoPanel;
+        appearance.sync(skinPlate, upperSkinPlate, candidateSurface, dark,
+                skinPlate != null && visible(skinPlate), panel, rebuild);
+        syncKeySkin();
+        if (rebuild || previousSurface != appearance.photoSurface() || hadPhoto != hasPhotoBackdrop()) {
+            boolean chooser = appearance.isChooser();
+            boolean tools = hasPhotoBackdrop() || chooser && appearance.sharesKeyboard();
+            toolHeader = tools ? find(root, SETTINGS_HEADER) : null;
+            if (tools && toolHeader == null) toolHeader = find(root, SETTINGS_TOOLBAR_LIST);
+            View grid = chooser ? panel : tools ? find(root, ToolbarPager.PANEL) : null;
+            toolLabels.sync(grid, toolHeader, dark);
+        }
         readToolbarSlot();
-        if (overlayVisible(CLIPBOARD_PANEL)) {
+        if (readingPanel != null) {
+            if (appearance.photoSurface() == readingPanel && (rebuild || previousSurface != readingPanel)) {
+                View list = visibleChild(readingPanel, CLIPBOARD_LIST);
+                if (list == null) list = visibleChild(readingPanel, PHRASE_LIST);
+                View notice = visibleChild(readingPanel, CLIPBOARD_DESCRIPTION);
+                if (notice == null) notice = visibleChild(readingPanel, CLIPBOARD_SUCCESS);
+                if (notice == null) notice = visibleChild(readingPanel, CLIPBOARD_EMPTY);
+                if (notice == null) notice = visibleChild(readingPanel, PHRASE_EMPTY);
+                appearance.syncReadingSurfaces(find(readingPanel, LOGO_CONTAINER), list, notice, dark);
+            }
             styleClipboardRows(CLIPBOARD_LIST, CLIPBOARD_ENTRY, CLIPBOARD_TEXT);
             styleClipboardRows(PHRASE_LIST, PHRASE_ENTRY, PHRASE_TEXT);
         } else clipboardRows.clear();
         if (rootReady) {
             syncToolbarEditor();
-            KeyboardControls.syncNumericTray(this, root);
+            KeyboardControls.syncNumericTray(this, root, numericHosts, rebuild);
             layers.syncCandidateGrid();
         }
         boolean previewLayoutChanged = rootReady && clipboardPreview.sync(find(root, CANDIDATE_NORMAL_CONTAINER));
@@ -319,6 +384,11 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
 
     boolean settleClipboardRow(HorizontalScrollView row, int target) {
         return shown && overlayVisible(CLIPBOARD_PANEL) && draws(row) && clipboardRows.settleHost(row, target);
+    }
+
+    private static View visibleChild(View panel, int id) {
+        View child = find(panel, id);
+        return child != null && child.isShown() ? child : null;
     }
 
     private void styleClipboardRows(int listId, int cardId, int textId) {
@@ -660,16 +730,25 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
 
     private boolean backgroundChanged() {
         if (backdrop != null && backdrop.needsRepair()) return true;
-        for (Map.Entry<View, AppliedBackground> entry : changed.entrySet()) {
+        var entries = changed.entrySet().iterator();
+        while (entries.hasNext()) {
+            Map.Entry<View, AppliedBackground> entry = entries.next();
             View view = entry.getKey();
             AppliedBackground background = entry.getValue();
             if (view == null) continue;
             Drawable current = view.getBackground();
-            if (current != background.replacement && visible(view)
-                    && (background.panel || background.replacement instanceof SegmentedTabs
+            if (current == background.replacement || appearance.owns(view, current)) continue;
+            if (visible(view)
+                    && (background.panel || background.replacement instanceof ButtonBackground button && button.glass
+                        || background.replacement instanceof SegmentedTabs
                         || background.replacement instanceof SymbolCategories
                         || background.replacement instanceof CouiFabButton
-                        || hasTabBackground(current) && insideSegmentedTabs(view))) return true;
+                        || hasTabBackground(current) && insideSegmentedTabs(view))) {
+                // The host replaced our drawable. Reconcile once, even if its new selector
+                // is intentionally left untouched and no replacement is installed.
+                entries.remove();
+                return true;
+            }
         }
         return false;
     }
@@ -680,6 +759,7 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
             observer.addOnGlobalLayoutListener(this);
             observer.addOnPreDrawListener(this);
         }
+        appearance.start();
         if (windowManager != null && !listenerRegistered) {
             systemBlur = windowManager.isCrossWindowBlurEnabled();
             windowManager.addCrossWindowBlurEnabledListener(service.getMainExecutor(), blurListener);
@@ -694,9 +774,21 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
             observer.removeOnPreDrawListener(this);
         }
         observer = null;
+        appearance.stop();
+        toolLabels.clear();
+        toolHeader = null;
         KeyboardControls.releaseNumericTray();
+        numericHosts.clear();
         motion.clear();
         layers.clear();
+        photoPanel = null;
+        skinPlate = null;
+        upperSkinPlate = null;
+        candidateSurface = null;
+        skinBitmap = null;
+        lensSource = null;
+        mappedKeyboard = null;
+        skinInRoot.setEmpty();
         pages.clear();
         restoreCandidateButton();
         candidatePinyin.clear();
@@ -756,8 +848,8 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
             if (backdrop != null) backdrop.restore();
             restoreChildPanels();
         }
-        View panel = ownsPanel ? findOverlay(root, 0) : null;
-        overlayPanel = panel;
+        photoPanel = null;
+        overlayPanel = ownsPanel ? findOverlay(root, 0) : null;
         updateCoveredViews();
         rootReady = true;
         if (!reportedLayout) {
@@ -767,7 +859,159 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         }
         if (!hadStyle || wasDark != dark) invalidateTree(root);
         scan(root, Zone.KEYBOARD, ownsPanel, 0);
-        return candidatePinyin.sync(ownsPanel ? find(root, MAIN_CANDIDATE_BAR) : null);
+        skinPlate = find(root, KEYBOARD_BACKPLATE);
+        upperSkinPlate = find(root, CANDIDATE_BACKPLATE);
+        candidateSurface = find(root, MAIN_CANDIDATE_BAR);
+        return candidatePinyin.sync(ownsPanel ? candidateSurface : null);
+    }
+
+    private void syncKeySkin() {
+        mappedKeyboard = null;
+        View plate = appearance.photoSurface();
+        if (plate == null) plate = skinPlate;
+        Bitmap bitmap = plate == null || overlayPanel != null ? null : skinBitmap(plate);
+        if (bitmap != null) {
+            for (View view = plate; view != root; view = (View) view.getParent()) {
+                if (view.getVisibility() != View.VISIBLE || view.getAlpha() != 1f
+                        || !(view.getParent() instanceof View)) {
+                    bitmap = null;
+                    break;
+                }
+            }
+        }
+        mappedSkin.setEmpty();
+        if (bitmap != null) {
+            mappedSkin.set(0f, 0f, plate.getWidth(), plate.getHeight());
+            if (!mapSkin(plate, root)) bitmap = null;
+        }
+        if (bitmap == null) mappedSkin.setEmpty();
+        // A tinted overlay cannot sample the photo, but the keyboard still owns its texture.
+        // Reuse its brushes on return. Placement already includes the full plate and key geometry.
+        Bitmap source = bitmap != null ? bitmap : appearance.preparedPicture();
+        int generation = source == null ? 0 : source.getGenerationId();
+        boolean sourceChanged = source != lensSource || generation != skinGeneration;
+        if (!sourceChanged && bitmap == skinBitmap && mappedSkin.equals(skinInRoot)) return;
+        skinBitmap = bitmap;
+        lensSource = source;
+        skinGeneration = generation;
+        skinInRoot.set(mappedSkin);
+        if (sourceChanged) layers.lens().clearSkin();
+        // The plate and the key renderer are siblings, so a new skin must invalidate both lists.
+        invalidateTree(root);
+    }
+
+    void drawKeySkin(Canvas canvas, View view, RectF face, float radius, float density, int opacity,
+                     IconButtonMotion.Press motion) {
+        if (overlayPanel != null || appearance.isPanelPhoto() || face.isEmpty()
+                || (motion == null && !canRefract(canvas))) return;
+        Drawable ownBackground = view.getBackground();
+        Bitmap bitmap = ownBackground == null || view.getBackgroundTintList() != null
+                ? null : LiquidKeyLens.skinBitmap(ownBackground);
+        if (bitmap != null) {
+            mappedSkin.set(0f, 0f, view.getWidth(), view.getHeight());
+        } else {
+            if (skinBitmap == null || ownBackground != null && !isTransparentPlate(ownBackground)) return;
+            bitmap = skinBitmap;
+            if (!mapKeyboardSkin(view)) return;
+        }
+        drawMappedSkin(canvas, view, bitmap, face, radius, density, opacity, motion, false);
+    }
+
+    // Keys and captions share a view transform for one pre-draw pass. Key motion is applied separately.
+    private boolean mapKeyboardSkin(View keyboard) {
+        if (keyboard != mappedKeyboard) {
+            mappedSkin.set(skinInRoot);
+            if (!mapSkin(root, keyboard)) return false;
+            skinInKeyboard.set(mappedSkin);
+            mappedKeyboard = keyboard;
+        } else {
+            mappedSkin.set(skinInKeyboard);
+        }
+        return true;
+    }
+
+    int drawLabelBacking(Canvas canvas, View view, Object key, char letter, Rect face, float density,
+                         boolean lightInk, int alpha) {
+        PhotoLabels labels = appearance.labels();
+        if (labels == null || !mapKeyboardSkin(view)) return 0;
+        IconButtonMotion.Press press = motion.sample(key);
+        buttonFace.set(face);
+        Matrix pose = press == null ? null : movingPose(view, buttonFace, press,
+                KeySurface.radius(face.width(), face.height(), density));
+        return labels.draw(canvas, letter, face, mappedSkin, pose, density, appearance.readability(), lightInk, alpha);
+    }
+
+    void toolbarPageMoved(ViewGroup pager) {
+        // Photo cards have no moving texture coordinates. RecyclerView can reuse their display lists.
+        if (skinBitmap != null && !hasPhotoBackdrop() && Build.VERSION.SDK_INT >= 33
+                && appearance.effect() != GlassEffect.CLEAR
+                && pager.isHardwareAccelerated() && draws(pager)) ToolbarPager.invalidateMovingCards(pager);
+    }
+
+    void drawGlassButton(Canvas canvas, View view, Rect face, float density, int opacity, boolean pressed, boolean dark,
+                         IconButtonMotion.Press motion) {
+        if (hasPhotoBackdrop() || appearance.isChooser()) {
+            boolean card = ToolbarPager.isPagerCard(view);
+            if (card || hostId(view) == SETTINGS_BACK || toolHeader != null && isInside(view, toolHeader)) {
+                // Keep the original COUI surface through press, drag and release without sampling the photo.
+                boolean drawn = material.draw(canvas, face.left, face.top, face.right, face.bottom, density,
+                        opacity, pressed, dark, motion);
+                if (drawn && card) {
+                    float radius = KeySurface.radius(face.width(), face.height(), density);
+                    toolShade.draw(canvas, face, material.outline(face.width(), face.height(), radius), dark, opacity);
+                }
+                return;
+            }
+        }
+        if (skinBitmap != null && opacity > 0 && !face.isEmpty()
+                && (motion != null || canRefract(canvas))) {
+            mappedSkin.set(skinInRoot);
+            if (mapSkin(root, view)) {
+                buttonFace.set(face);
+                float radius = KeySurface.radius(face.width(), face.height(), density);
+                drawMappedSkin(canvas, view, skinBitmap, buttonFace, radius, density, opacity, motion, true);
+            }
+        }
+        material.drawKey(canvas, face.left, face.top, face.right, face.bottom, density, opacity, pressed, dark, motion);
+    }
+
+    private boolean canRefract(Canvas canvas) {
+        return Build.VERSION.SDK_INT >= 33 && appearance.effect() != GlassEffect.CLEAR && canvas.isHardwareAccelerated();
+    }
+
+    private void drawMappedSkin(Canvas canvas, View view, Bitmap bitmap, RectF face, float radius, float density,
+                                int opacity, IconButtonMotion.Press motion, boolean followsView) {
+        var shape = material.outline(face.width(), face.height(), radius);
+        LiquidKeyLens lens = layers.lens();
+        if (motion == null) {
+            if (followsView) {
+                lens.drawViewSkin(canvas, view, bitmap, mappedSkin, face, shape, radius, density, opacity, appearance.effect());
+            } else {
+                lens.drawSkin(canvas, view, bitmap, mappedSkin, face, shape, radius, density, opacity, appearance.effect());
+            }
+        } else {
+            lens.drawMovingSkin(canvas, view, bitmap, mappedSkin, face, shape, movingPose(view, face, motion, radius),
+                    radius, density, opacity, appearance.effect(), motion.getAnimate());
+        }
+    }
+
+    private Matrix movingPose(View view, RectF face, IconButtonMotion.Press motion, float radius) {
+        motion.transform(keyPose, face.centerX(), face.centerY());
+        if (layers.isRecording() && motion.overflows()) {
+            layers.correctPhotoPose(view, face, keyPose, radius);
+        }
+        return keyPose;
+    }
+
+    private static Bitmap skinBitmap(View view) {
+        return view.getBackgroundTintList() == null ? LiquidKeyLens.skinBitmap(view.getBackground()) : null;
+    }
+
+    private boolean mapSkin(View from, View to) {
+        KeyboardLayers.localToRoot(from, to, skinMapping);
+        skinMapping.getValues(skinMatrixValues);
+        return skinMatrixValues[Matrix.MSCALE_X] > 0f && skinMatrixValues[Matrix.MSCALE_Y] > 0f
+                && skinMapping.mapRect(mappedSkin);
     }
 
     boolean visible(View target) {
@@ -802,9 +1046,17 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
     private View findOverlay(View view, int depth) {
         if (depth >= 26 || view.getVisibility() != View.VISIBLE || view.getAlpha() == 0f) return null;
         String name = view.getClass().getName();
-        if ((name.equals(EMOJI_PANEL) || name.equals(CLIPBOARD_PANEL)
-                || name.equals(CLIPBOARD_CLEAN_PANEL) || name.equals(KEYBOARD_CHOOSER) || isInlinePanel(name))
-                && view.getGlobalVisibleRect(panelBounds) && panelBounds.width() >= root.getWidth() * .8f) return view;
+        boolean overlay = name.equals(EMOJI_PANEL) || name.equals(CLIPBOARD_PANEL)
+                || name.equals(CLIPBOARD_CLEAN_PANEL) || name.equals(KEYBOARD_CHOOSER) || isInlinePanel(name);
+        // Walk front-to-back once. A photo host need not be an overlay: only the existing
+        // overlays can hide sibling views or influence page motion and touch handling.
+        boolean photoOnly = photoPanel == null && name.startsWith(PREFIX + "keyboard.")
+                && PhotoPage.forPanel(name) != PhotoPage.HIDDEN;
+        if ((overlay || photoOnly) && view.getGlobalVisibleRect(panelBounds)
+                && panelBounds.width() >= root.getWidth() * .8f) {
+            if (photoPanel == null) photoPanel = view;
+            if (overlay) return view;
+        }
         if (view instanceof ViewGroup group) {
             for (int i = group.getChildCount() - 1; i >= 0; i--) {
                 View found = findOverlay(group.getChildAt(i), depth + 1);
@@ -903,14 +1155,22 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         if (!switchPlate && view.getVisibility() != View.VISIBLE) return;
         String name = view.getClass().getName();
         Zone zone = surfaceZone(name, parentZone);
-        if (view != root) {
+        // The guide's action row and its enabled/disabled states belong to the host.
+        // KeyboardPhoto binds only the surrounding plates by ID.
+        if (name.equals(INLINE_PLUS) || name.equals(INLINE_OFFLINE_VOICE)) return;
+        // Never turn the host's confirmation or add-phrase actions into generic icon buttons.
+        if (zone == Zone.CLIPBOARD && (id == CLIPBOARD_DESCRIPTION || id == CLIPBOARD_SUCCESS
+                || id == CLIPBOARD_EMPTY || id == PHRASE_EMPTY)) return;
+        if (view != root && !appearance.owns(view, view.getBackground())) {
             Drawable original = view.getBackground();
             Drawable control = ToolbarEditor.background(this, view, original);
             if (control == null) control = KeyboardControls.background(this, view, original);
             boolean boundary = zone != parentZone;
             boolean clipboardEntry = zone == Zone.CLIPBOARD && (id == CLIPBOARD_ENTRY || id == PHRASE_ENTRY);
-            if (hostId(view) == LOGO_ICON && view instanceof ImageView image) styleLogo(image);
-            if (control != null) {
+            if (id == LOGO_ICON && view instanceof ImageView image) styleLogo(image);
+            if (id == LOGO_ICON && view instanceof ImageView image && image.getDrawable() instanceof ToolbarLogo) {
+                replaceButton(view, original, true);
+            } else if (control != null) {
                 if (control != original) replace(view, original, control, false);
             } else if ((id == CLIPBOARD_TABS && parentZone == Zone.CLIPBOARD || id == CANDIDATE_TABS)
                     && view instanceof ViewGroup tabs) {
@@ -930,7 +1190,8 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
                     replace(view, original, new ColorDrawable(Color.TRANSPARENT), true);
                 }
             } else if (isButton(view, zone, boundary) && !KeyboardBackdrop.isBlurDrawable(original)) {
-                replaceButton(view, original);
+                replaceButton(view, original, (zone == Zone.KEYBOARD || zone == Zone.TOOLBAR) && isHeaderButton(id)
+                        || zone == Zone.TOOLBAR && ToolbarPager.isPagerCard(view));
             } else if (ownsPanel && ((switchPlate || boundary || isKeyboardPanel(view, name)
                     || isChooserPlate(view)) && isFlatBackground(original)
                     // The handwrite skin is a layered drawable over the shared blur, separate from the ink view.
@@ -953,8 +1214,7 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         if (zone == Zone.TOOLBAR && view.getClass().getName().endsWith(".S10SettingItemView")) return true;
         if (zone == Zone.TOOLBAR || zone == Zone.KEYBOARD) {
             int id = hostId(view);
-            if (id == TOOLBAR_ITEM || id == TOOLBAR_HIDE || id == TOOLBAR_RECENT || id == SETTINGS_BACK
-                    || id == CANDIDATE_MORE || id == CANDIDATE_CLOSE || id == CANDIDATE_PACK_UP) return true;
+            if (isHeaderButton(id)) return true;
             if (id == LOGO_CONTAINER || id == LOGO_ICON) return false;
         }
         if (zone == Zone.KEYBOARD || boundary || !view.isClickable() || view.getWidth() <= 0
@@ -963,6 +1223,11 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         if (zone == Zone.CLIPBOARD) return view.getBackground() != null && view.getHeight() <= 120f * density;
         return (view instanceof ImageView || view.getBackground() != null)
                 && view.getHeight() <= 72f * density;
+    }
+
+    private static boolean isHeaderButton(int id) {
+        return id == TOOLBAR_ITEM || id == TOOLBAR_HIDE || id == TOOLBAR_RECENT || id == SETTINGS_BACK
+                || id == CANDIDATE_MORE || id == CANDIDATE_CLOSE || id == CANDIDATE_PACK_UP;
     }
 
     private static Zone surfaceZone(String name, Zone inherited) {
@@ -1022,7 +1287,7 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         Drawable current = view.getDrawable();
         if (current == null || current == logo) return;
         restoreLogo();
-        ToolbarLogo replacement = ToolbarLogo.create(this, view, current);
+        ToolbarLogo replacement = ToolbarLogo.create(current);
         if (replacement != null) {
             logo = replacement;
             logoView = new WeakReference<>(view);
@@ -1039,9 +1304,9 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         logo = null;
     }
 
-    private void replaceButton(View view, Drawable original) {
+    private void replaceButton(View view, Drawable original, boolean glass) {
         if (original instanceof ButtonBackground) return;
-        replace(view, original, new ButtonBackground(this, view, original), false);
+        replace(view, original, new ButtonBackground(this, view, original, true, glass), false);
         if (!hasStyledButtons) {
             hasStyledButtons = true;
             module.trace("View button material applied");
@@ -1060,6 +1325,7 @@ final class KeyboardStyle implements View.OnAttachStateChangeListener, ViewTreeO
         while (iterator.hasNext()) {
             Map.Entry<View, AppliedBackground> entry = iterator.next();
             if (!entry.getValue().panel) continue;
+            if (entry.getKey() != null) appearance.restorePlate(entry.getKey());
             reset(entry.getKey(), entry.getValue());
             iterator.remove();
         }
